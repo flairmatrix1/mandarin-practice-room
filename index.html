@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f3eb">
+  <meta name="description" content="Тренажёр китайского для начинающих. Пары, пиньинь и тоны, порядок слов, чтение и аудирование.">
+  <title>Тренажёр китайского</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="lesson-data.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <header class="shell bar">
+    <button class="brand" type="button" data-action="home">
+      <span class="seal" lang="zh-CN" aria-hidden="true">学</span><span>Китайский</span>
+    </button>
+    <button class="button quiet audio-tool" type="button" data-action="test-audio">
+      <span aria-hidden="true">♪</span> Проверить звук
+    </button>
+  </header>
+  <main id="app" class="shell"></main>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+</body>
+</html>
