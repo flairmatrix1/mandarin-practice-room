@@ -1,7 +1,7 @@
 'use strict';
 
 const MODES = [
-  {id:'pairs', name:'Найди пары', prompt:'Сопоставь слово с переводом и послушай его.'},
+  {id:'trios', name:'Найди трио', prompt:'Соедини иероглифы, пиньинь и перевод.'},
   {id:'tones', name:'Пиньинь и тоны', prompt:'Набери пиньинь, затем вспомни тон каждого слога.'},
   {id:'order', name:'Собери предложение', prompt:'Расставь слова о времени, месте и действии.'},
   {id:'reading', name:'Прочитай и ответь', prompt:'Выбери, о чём текст, и ответь на вопрос по нему.'},
@@ -11,7 +11,14 @@ const app = document.getElementById('app');
 const announcement = document.getElementById('announcement');
 const STORAGE_KEY = 'mandarin-practice-v1';
 const PRIORITY = ['早上','现在','几点','今天','昨天','明天','听不懂','听得懂吗？'];
-const PAIR_REVIEW_DELAYS = [3, 6, 10, 15];
+const TRIO_REVIEW_DELAYS = [3, 6, 10, 15];
+const TRIO_COLUMNS = [['hanzi','Иероглифы'], ['pinyin','Пиньинь'], ['russian','Перевод']];
+const TRIO_PRIORITY = (
+  '我 你 和 朋友 见面 要 还是 没有 天气 很 热 冷 写汉字 汉语 说中文 女生 男生 女人 男人 喜欢 上班 下班 ' +
+  '下次 生活 回家 睡觉 岁 年 楼 坐出租车 多少 学习 两小时 平时 课 做作业 做饭 起床 喝茶 吃早饭 吃晚饭 吃午饭 ' +
+  '去超市 学生在学校学习 早上 晚上 上午 中午 中国很好玩 好玩 叫 不 小 大 看书 听音乐 来我家 去 ' +
+  '他 她 它 我们 你们 他们 她们 它们 您 我和朋友见面 我五岁'
+).split(' ');
 const TONE_LABELS = ['лёгкий тон', '1-й тон', '2-й тон', '3-й тон', '4-й тон'];
 const TONE_SIGNS = ['·', '―', '↗', '↘↗', '↘'];
 const TOPICS = {
@@ -172,17 +179,18 @@ function intro(mode) {
 function renderIntro() {
   const mode = MODES.find(item => item.id === state.mode);
   const notes = {
-    pairs:'Соедини пиньинь с переводом или с иероглифами. После двух раундов без ошибок появится пара «иероглифы и перевод». Слова с ошибками вернутся раньше.',
+    trios:'Выбери по одной карточке из каждой колонки. Когда соберёшь иероглифы, пиньинь и перевод одного слова, услышишь его произношение.',
     tones:'Сначала напиши пиньинь обычными буквами. Потом произнеси слово вслух и выбери тоны. На тоны одна попытка. Если не помнишь, нажми «Не помню». Слово вернётся на повторение.',
     order:'Собери фразу из карточек. Начни со дня, части суток и точного времени. Дальше идут «кто», «где» и «что делает».',
     reading:'Прочитай три предложения или реплики. Выбери, о чём текст, а потом ответь на вопрос. Можно нажать на два иероглифа, чтобы подсмотреть их пиньинь.',
     listening:'Нажми «Послушать» и выбери иероглифы. Запись можно прослушать ещё раз.'
   };
-  const hasTopics = ['pairs','tones','listening'].includes(state.mode);
+  const hasTopics = ['trios','tones','listening'].includes(state.mode);
   const filter = hasTopics ? '<div class="filters" aria-label="Тема">' + Object.entries(TOPICS).map(([id,topic]) =>
-    button(topic.label,'topic','','data-topic="' + id + '" aria-pressed="' + (state.topic === id) + '"')
+    button(state.mode === 'trios' && id === 'numbers' ? 'Числа 0–10' : topic.label,
+      'topic','','data-topic="' + id + '" aria-pressed="' + (state.topic === id) + '"')
   ).join('') + '</div>' : '';
-  const tip = hasTopics && TOPICS[state.topic].tip;
+  const tip = hasTopics && state.mode !== 'trios' && TOPICS[state.topic].tip;
   screen(mode.name, '', '<div class="panel stack intro"><p>' + esc(notes[state.mode]) + '</p>' + filter +
     (tip ? '<p class="note">' + esc(tip) + '</p>' : '') +
     '<div class="actions">' + button('Начать', 'begin', 'primary') + '</div></div>', 'screen-title');
@@ -209,11 +217,12 @@ function record(mode, word, correct, extra = {}) {
   saveProgress();
 }
 
-function recordPair(word, round, correct) {
+function recordTrio(word, round, correct) {
+  // Keep the earlier matching exercise's review history.
   const before = rec('pairs', word);
-  const streak = correct ? Math.min((before.streak || 0) + 1, PAIR_REVIEW_DELAYS.length) : 0;
+  const streak = correct ? Math.min((before.streak || 0) + 1, TRIO_REVIEW_DELAYS.length) : 0;
   const failureRounds = correct ? 0 : (before.failureRounds ?? Number(!!before.review)) + 1;
-  const delay = correct ? PAIR_REVIEW_DELAYS[streak - 1] : failureRounds >= 2 ? 1 : 2;
+  const delay = correct ? TRIO_REVIEW_DELAYS[streak - 1] : failureRounds >= 2 ? 1 : 2;
   progress[statsKey('pairs', word)] = {last:Date.now(), streak, failureRounds, round,
     dueRound:round + delay, review:!correct};
   saveProgress();
@@ -226,20 +235,21 @@ function byPractice(mode, pool) {
   });
 }
 
-function poolFor(topic) {
-  if (topic !== 'numbers') return WORDS.concat(PHRASES);
-  const pool = [];
-  const longestGroup = Math.max(...NUMBER_GROUPS.map(group => group.pool.length));
-  for (let index = 0; index < longestGroup; index++) {
-    for (const group of NUMBER_GROUPS) {
-      if (group.pool[index]) pool.push(group.pool[index]);
-    }
-  }
-  return pool;
+function trioWords(topic) {
+  if (topic === 'numbers') return NUMBERS.slice(0,11);
+  const pool = new Map(WORDS.concat(PHRASES).map(word => [word.hanzi,word]));
+  pool.delete('几点');
+  pool.delete('现在几点？');
+  const priority = TRIO_PRIORITY.map(hanzi => {
+    const word = pool.get(hanzi);
+    pool.delete(hanzi);
+    return word;
+  });
+  return priority.concat(Array.from(pool.values()));
 }
 
-function makePairs(pool, round) {
-  const items = [], labels = new Set(), shown = new Set();
+function makeTrios(pool, round) {
+  const items = [], labels = new Set();
   const fresh = [], due = [], mistakes = [], later = [];
   for (const word of pool) {
     const history = rec('pairs', word);
@@ -248,7 +258,7 @@ function makePairs(pool, round) {
       continue;
     }
     // Older saves have a success streak and a review flag but no round numbers.
-    const dueRound = history.dueRound ?? (history.review ? 1 : PAIR_REVIEW_DELAYS[0]);
+    const dueRound = history.dueRound ?? (history.review ? 1 : TRIO_REVIEW_DELAYS[0]);
     const entry = {word, history, dueRound};
     if (dueRound > round) later.push(entry);
     else if (history.review) mistakes.push(entry);
@@ -263,73 +273,71 @@ function makePairs(pool, round) {
   const candidates = [...mistakes.slice(0,2), ...due.slice(0,1)].map(entry => entry.word)
     .concat(fresh, [...mistakes.slice(2), ...due.slice(1), ...later].map(entry => entry.word));
   for (const word of candidates) {
-    const advanced = (rec('pairs', word).streak || 0) >= 2;
-    const front = advanced ? word.hanzi : word.pinyin;
-    if (labels.has(word.russian) || shown.has(front)) continue;
-    labels.add(word.russian);
-    shown.add(front);
-    items.push({word, advanced});
+    const keys = TRIO_COLUMNS.map(([kind]) => kind + ':' + word[kind].normalize('NFC').toLowerCase());
+    if (keys.some(key => labels.has(key))) continue;
+    keys.forEach(key => labels.add(key));
+    items.push(word);
     if (items.length === 6) break;
   }
-  const recognition = items.some(item => item.advanced) ? null : items[0];
-  return shuffled(items.flatMap(item => {
-    const {word,advanced} = item;
-    const hanzi = {word, text:word.hanzi, kind:'hanzi'};
-    const pinyin = {word, text:word.pinyin, kind:'pinyin'};
-    const russian = {word, text:word.russian, kind:'russian'};
-    if (item === recognition) return [pinyin,hanzi];
-    return [advanced ? hanzi : pinyin,russian];
-  }));
+  return TRIO_COLUMNS.flatMap(([kind]) => shuffled(items).map(word => ({word,kind,text:word[kind]})));
 }
 
-function startPairs() {
+function startTrios() {
   const round = (progress.pairsRound || 0) + 1;
   progress.pairsRound = round;
   saveProgress();
-  state = {mode:'pairs', topic:state.topic, stage:'board', round, cards:makePairs(poolFor(state.topic),round), selected:-1,
+  state = {mode:'trios', topic:state.topic, stage:'board', round, cards:makeTrios(trioWords(state.topic),round), selected:[],
     done:new Set(), misses:new Set(), wrong:[], recent:null};
-  renderPairs();
+  renderTrios();
 }
 
-function renderPairs() {
+function renderTrios() {
   const done = state.done.size;
-  const board = state.cards.map((card,index) => {
+  const total = state.cards.length / TRIO_COLUMNS.length;
+  const columns = Object.fromEntries(TRIO_COLUMNS.map(([kind]) => [kind,[]]));
+  state.cards.forEach((card,index) => {
     const matched = state.done.has(card.word.id);
-    return '<button type="button" class="card' + (matched ? ' matched' : '') +
-      (state.wrong.includes(index) ? ' miss' : '') + '" data-action="pair" data-index="' + index +
-      '" aria-pressed="' + (index === state.selected) + '"' + (matched ? ' disabled' : '') + '>' +
+    columns[card.kind].push('<button type="button" class="card' + (matched ? ' matched' : '') +
+      (state.wrong.includes(index) ? ' miss' : '') + '" data-action="trio" data-index="' + index +
+      '" aria-pressed="' + state.selected.includes(index) + '"' + (matched ? ' disabled' : '') + '>' +
       (card.kind === 'hanzi' ? hz(card.text) : card.kind === 'pinyin' ?
-        '<span class="py">' + esc(card.text) + '</span>' : esc(card.text)) + '</button>';
-  }).join('');
-  screen('Найди пары', done + ' из ' + state.cards.length / 2 + ' пар', '<div class="board">' + board + '</div>' +
+        '<span class="py" lang="zh-Latn">' + esc(card.text) + '</span>' : esc(card.text)) + '</button>');
+  });
+  const board = TRIO_COLUMNS.map(([kind,label]) => '<div class="trio-column" role="group" aria-label="' + esc(label) + '">' +
+    '<span class="trio-heading" aria-hidden="true">' + esc(label) + '</span>' + columns[kind].join('') + '</div>').join('');
+  screen('Найди трио', done + ' из ' + total + ' трио', '<div class="board">' + board + '</div>' +
     (state.recent ? '<div class="actions">' + hz(state.recent.hanzi) +
       '<span>' + esc(state.recent.pinyin + ' · ' + state.recent.russian) + '</span>' +
-      button('Послушать ещё раз','pair-audio') + '</div>' : '') +
-    (done === state.cards.length / 2 ? '<div class="actions">' + button('Ещё раунд','begin','primary') + '</div>' : ''));
+      button('Послушать ещё раз','trio-audio') + '</div>' : '') +
+    (done === total ? '<div class="actions">' + button('Ещё раунд','begin','primary') + '</div>' : ''));
 }
 
-function selectPair(index) {
+function selectTrio(index) {
+  const card = state.cards[index];
+  if (!card || state.done.has(card.word.id)) return;
   state.wrong = [];
-  if (index === state.selected || state.selected < 0) {
-    state.selected = index === state.selected ? -1 : index;
-  } else {
-    const first = state.cards[state.selected], second = state.cards[index];
-    if (first.word.id === second.word.id) {
-      state.done.add(second.word.id);
-      state.recent = second.word;
-      recordPair(second.word,state.round,!state.misses.has(second.word.id));
-      say(second.word.hanzi);
-      announce('Пара найдена. ' + second.word.russian);
+  const selected = state.selected.includes(index);
+  state.selected = state.selected.filter(i => state.cards[i].kind !== card.kind);
+  if (!selected) state.selected.push(index);
+  if (state.selected.length === TRIO_COLUMNS.length) {
+    const {word} = card;
+    if (state.selected.every(i => state.cards[i].word.id === word.id)) {
+      state.done.add(word.id);
+      state.recent = word;
+      recordTrio(word,state.round,!state.misses.has(word.id));
+      say(word.hanzi);
+      announce('Трио найдено. ' + word.russian);
     } else {
-      state.wrong = [state.selected,index];
-      state.misses.add(first.word.id);
-      state.misses.add(second.word.id);
+      state.wrong = state.selected;
+      state.selected.forEach(i => state.misses.add(state.cards[i].word.id));
       announce('Эти карточки не совпали.');
     }
-    state.selected = -1;
+    state.selected = [];
   }
-  renderPairs();
-  app.querySelector('[data-action="pair"][data-index="' + index + '"]:not(:disabled)')?.focus({preventScroll:true});
+  renderTrios();
+  const focus = app.querySelector('[data-action="trio"][data-index="' + index + '"]:not(:disabled)') ??
+    app.querySelector('[data-action="trio"]:not(:disabled), [data-action="begin"]');
+  focus?.focus({preventScroll:true});
 }
 
 function toneSequence(topic) {
@@ -877,7 +885,7 @@ function answerListening(index) {
   renderListening();
 }
 
-const BEGIN = {pairs:startPairs,tones:startTones,order:startOrder,reading:startReading,listening:startListening};
+const BEGIN = {trios:startTrios,tones:startTones,order:startOrder,reading:startReading,listening:startListening};
 
 const ACTIONS = {
   home,
@@ -885,8 +893,8 @@ const ACTIONS = {
   open:element => intro(element.dataset.mode),
   topic:element => { state.topic = element.dataset.topic; renderIntro(); },
   begin:() => BEGIN[state.mode]?.(),
-  pair:element => selectPair(Number(element.dataset.index)),
-  'pair-audio':() => say(state.recent.hanzi),
+  trio:element => selectTrio(Number(element.dataset.index)),
+  'trio-audio':() => say(state.recent.hanzi),
   'tone-pick':element => {
     const {index,tone} = element.dataset;
     state.tones[Number(index)] = Number(tone);
