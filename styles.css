@@ -90,6 +90,11 @@ label { font-weight: 750; }
 .tile { min-height: 44px; padding: .45rem .65rem; border-radius: 8px; font-size: 1.22rem; }
 .tile.used { visibility: hidden; }
 .order-answer { font-size: 1.42rem; }
+.order-explanation { padding: .85rem 1rem; background: var(--accent-pale); border-radius: 10px; }
+.order-explanation h2 { font-size: 1.05rem; }
+.order-explanation ol { margin: .55rem 0 0; padding-left: 1.25rem; }
+.order-explanation li { padding-left: .14rem; }
+.order-explanation li + li { margin-top: .42rem; }
 .reading { display: grid; gap: .8rem; }
 .reading-hanzi { font-size: clamp(1.22rem, 4vw, 1.75rem); line-height: 1.55; }
 .reading-character { border: 0; border-radius: 4px; padding: 0 .06em; color: inherit; background: transparent; font: inherit; }
