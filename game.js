@@ -4,6 +4,8 @@ const MODES = [
   {id:'trios', name:'Найди трио', prompt:'Соедини иероглифы, пиньинь и перевод.'},
   {id:'tones', name:'Пиньинь и тоны', prompt:'Набери пиньинь, затем вспомни тон каждого слога.'},
   {id:'order', name:'Собери предложение', prompt:'Расставь слова о времени, месте и действии.'},
+  {id:'order-2', name:'Собери предложение 2', prompt:'До и после, два «или», время и маршрут от … до …'},
+  {id:'order-3', name:'Собери предложение 3', prompt:'Вопросы, транспорт, направление и время в пути.'},
   {id:'reading', name:'Прочитай и ответь', prompt:'Выбери, о чём текст, и ответь на вопрос по нему.'},
   {id:'listening', name:'Узнай на слух', prompt:'Послушай китайскую речь и выбери иероглифы.'}
 ];
@@ -182,6 +184,8 @@ function renderIntro() {
     trios:'Выбери по одной карточке из каждой колонки. Когда соберёшь иероглифы, пиньинь и перевод одного слова, услышишь его произношение.',
     tones:'Сначала напиши пиньинь обычными буквами. Потом произнеси слово вслух и выбери тоны. На тоны одна попытка. Если не помнишь, нажми «Не помню». Слово вернётся на повторение.',
     order:'Собери фразу из карточек. Начни со дня, части суток и точного времени. Дальше идут «кто», «где» и «что делает».',
+    'order-2':'Собери фразы с 以前、以后、还是、或者 и 从……到…… по русскому переводу. Знаки препинания появятся в ответе.',
+    'order-3':'Собери вопросы с 是不是、好不好、去不去、喜不喜欢 и фразы о поездках. Следи за порядком карточек: кто едет, как, куда и сколько времени занимает дорога. Знаки препинания появятся в ответе.',
     reading:'Прочитай три предложения или реплики. Выбери, о чём текст, а потом ответь на вопрос. Можно нажать на два иероглифа, чтобы подсмотреть их пиньинь.',
     listening:'Нажми «Послушать» и выбери иероглифы. Запись можно прослушать ещё раз.'
   };
@@ -479,14 +483,23 @@ function startOrder() {
   nextOrder();
 }
 
+function startOrderPractice() {
+  state = {mode:state.mode, tasks:shuffled(ORDER_PRACTICE[state.mode]), number:0, solved:0};
+  nextOrder();
+}
+
 function nextOrder() {
   state.task = state.tasks[state.number++];
   if (!state.task) {
     completed('Порядок слов · раунд завершён', state.solved + ' из ' + state.tasks.length + ' собрано');
     return;
   }
+  state.orderAnswer = state.task.answer;
   state.tiles = shuffled(state.task.tokens);
-  if (state.tiles.join('') === state.task.tokens.join('')) state.tiles.push(state.tiles.shift());
+  const initial = state.tiles.join('');
+  const inOrder = state.task.answers?.some(answer => orderKey(answer) === initial)
+    ?? initial === state.task.tokens.join('');
+  if (inOrder) state.tiles.push(state.tiles.shift());
   state.chosen = [];
   state.result = '';
   renderOrder();
@@ -499,33 +512,46 @@ function renderOrder() {
     '" data-index="' + index + '"' + (done || used ? ' disabled' : '') + '>' + esc(text) + '</button>';
   const source = state.tiles.map((text,i) => tile(text,i,'order-add',state.chosen.includes(i))).join('');
   const chosen = state.chosen.map((i,position) => tile(state.tiles[i],position,'order-remove')).join('');
-  const feedback = {
+  const feedback = state.mode === 'order' ? {
     check:'Проверь порядок. Обычно в начале этой фразы день → часть суток → точное время.',
     correct:'Предложение собрано. Вот вариант со временем в начале.',
     shown:'Вот вариант со временем в начале.'
+  } : {
+    check:'Проверь порядок слов и сверь смысл с переводом.',
+    correct:'Предложение собрано.',
+    shown:'Вот один из вариантов.'
   };
   const body = '<div class="panel stack"><p>' + esc(state.task.russian) + '</p>' +
     '<div class="tiles answer" aria-label="Твоё предложение">' + (chosen || '<span class="hint">Нажимай карточки по порядку.</span>') +
     '</div><div class="tiles" aria-label="Слова для выбора">' + source + '</div>' +
     (state.result ? '<div class="feedback' + (state.result === 'check' ? ' review' : '') + '" role="status"><p>' +
-      esc(feedback[state.result]) + '</p>' + (done ? '<p>' + hz(state.task.answer,'order-answer') + '</p>' : '') + '</div>' : '') +
+      esc(feedback[state.result]) + '</p>' + (done ? '<p>' + hz(state.orderAnswer,'order-answer') + '</p>' : '') + '</div>' : '') +
     '<div class="actions">' + (done ? button('Дальше','order-next','primary') + button('Послушать','order-audio')
     : button('Проверить','order-check','primary','',state.chosen.length !== state.tiles.length) +
       button('Очистить','order-clear','','',state.chosen.length === 0) + button('Показать вариант','order-answer')) + '</div></div>';
-  screen('Собери предложение', state.number + ' из ' + state.tasks.length, body);
+  screen(MODES.find(mode => mode.id === state.mode).name, state.number + ' из ' + state.tasks.length, body);
 }
 
 function checkOrder(reveal) {
   const chosen = state.chosen.map(index => state.tiles[index]);
-  const comma = chosen.indexOf('，');
-  const before = chosen[comma - 1];
-  const after = chosen[comma + 1];
-  const timeAtComma = before?.includes('点') && after && after !== '，';
-  const correct = state.task.valid.includes(chosen.filter(token => token !== '，').join('')) && timeAtComma;
-  state.result = correct ? 'correct' : reveal ? 'shown' : 'check';
-  if (correct) state.solved++;
+  let answer;
+  if (state.mode === 'order') {
+    const comma = chosen.indexOf('，');
+    const before = chosen[comma - 1];
+    const after = chosen[comma + 1];
+    const timeAtComma = before?.includes('点') && after && after !== '，';
+    if (timeAtComma && state.task.valid.includes(chosen.filter(token => token !== '，').join(''))) {
+      answer = state.task.answer;
+    }
+  } else {
+    const assembled = chosen.join('');
+    answer = state.task.answers.find(option => orderKey(option) === assembled);
+  }
+  state.orderAnswer = answer || state.task.answer;
+  state.result = answer ? 'correct' : reveal ? 'shown' : 'check';
+  if (answer) state.solved++;
   renderOrder();
-  if (correct || reveal) say(state.task.answer);
+  if (answer || reveal) say(state.orderAnswer);
 }
 
 function makeOptions(correct, alternatives) {
@@ -885,7 +911,10 @@ function answerListening(index) {
   renderListening();
 }
 
-const BEGIN = {trios:startTrios,tones:startTones,order:startOrder,reading:startReading,listening:startListening};
+const BEGIN = {
+  trios:startTrios, tones:startTones, order:startOrder, 'order-2':startOrderPractice, 'order-3':startOrderPractice,
+  reading:startReading, listening:startListening,
+};
 
 const ACTIONS = {
   home,
@@ -911,7 +940,7 @@ const ACTIONS = {
   'order-check':() => checkOrder(false),
   'order-answer':() => checkOrder(true),
   'order-next':nextOrder,
-  'order-audio':() => say(state.task.answer),
+  'order-audio':() => say(state.orderAnswer),
   'reading-character':element => showReadingCharacter(Number(element.dataset.line),Number(element.dataset.index)),
   'reading-pinyin':() => showReadingHint(1),
   'reading-translation':() => showReadingHint(2),
