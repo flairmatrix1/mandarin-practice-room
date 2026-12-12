@@ -4,7 +4,7 @@ const MODES = [
   {id:'trios', name:'Найди трио', prompt:'Соедини иероглифы, пиньинь и перевод.'},
   {id:'tones', name:'Пиньинь и тоны', prompt:'Набери пиньинь, затем вспомни тон каждого слога.'},
   {id:'order', name:'Собери предложение', prompt:'Расставь слова о времени, месте и действии.'},
-  {id:'order-2', name:'Собери предложение 2', prompt:'До и после, два «или», время и маршрут от … до …'},
+  {id:'order-2', name:'Собери предложение 2', prompt:'Причина, время, маршруты и вопросы.'},
   {id:'order-3', name:'Собери предложение 3', prompt:'Вопросы, 也、还、一起, место и длительность действия.'},
   {id:'reading', name:'Прочитай и ответь', prompt:'Выбери, о чём текст, и ответь на вопрос по нему.'},
   {id:'listening', name:'Узнай на слух', prompt:'Послушай китайскую речь и выбери иероглифы.'}
@@ -12,6 +12,8 @@ const MODES = [
 const app = document.getElementById('app');
 const announcement = document.getElementById('announcement');
 const STORAGE_KEY = 'mandarin-practice-v1';
+const ORDER_ROUND_SIZE = 6;
+const ORDER_REVIEW_LIMIT = 2;
 const PRIORITY = ['早上','现在','几点','今天','昨天','明天','听不懂','听得懂吗？'];
 const TRIO_REVIEW_DELAYS = [3, 6, 10, 15];
 const TRIO_COLUMNS = [['hanzi','Иероглифы'], ['pinyin','Пиньинь'], ['russian','Перевод']];
@@ -184,7 +186,7 @@ function renderIntro() {
     trios:'Выбери по одной карточке из каждой колонки. Когда соберёшь иероглифы, пиньинь и перевод одного слова, услышишь его произношение.',
     tones:'Сначала напиши пиньинь обычными буквами. Потом произнеси слово вслух и выбери тоны. На тоны одна попытка. Если не помнишь, нажми «Не помню». Слово вернётся на повторение.',
     order:'Собери фразу из карточек. Начни со дня, части суток и точного времени. Дальше идут «кто», «где» и «что делает».',
-    'order-2':'Собери фразы с 以前、以后、还是、或者 и 从……到…… по русскому переводу. Знаки препинания появятся в ответе.',
+    'order-2':'Собери фразы с 也、因为、所以、了一些 и 从……到……, а также вопросы и фразы с «до», «после» и «или».',
     'order-3':'Собери вопросы и фразы с 一起、也、还 и 了. Потренируйся ставить время, место и длительность. После ошибки появится разбор.',
     reading:'Прочитай три предложения или реплики. Выбери, о чём текст, а потом ответь на вопрос. Можно нажать на два иероглифа, чтобы подсмотреть их пиньинь.',
     listening:'Нажми «Послушать» и выбери иероглифы. Запись можно прослушать ещё раз.'
@@ -195,8 +197,10 @@ function renderIntro() {
       'topic','','data-topic="' + id + '" aria-pressed="' + (state.topic === id) + '"')
   ).join('') + '</div>' : '';
   const tip = hasTopics && state.mode !== 'trios' && TOPICS[state.topic].tip;
+  const rounds = state.mode.startsWith('order')
+    ? '<p class="note">В раунде до шести фраз. Исправь порядок после ошибки, а в следующих раундах попробуй собрать эту фразу по памяти.</p>' : '';
   screen(mode.name, '', '<div class="panel stack intro"><p>' + esc(notes[state.mode]) + '</p>' + filter +
-    (tip ? '<p class="note">' + esc(tip) + '</p>' : '') +
+    (tip ? '<p class="note">' + esc(tip) + '</p>' : '') + rounds +
     '<div class="actions">' + button('Начать', 'begin', 'primary') + '</div></div>', 'screen-title');
 }
 
@@ -472,20 +476,52 @@ function makeOrder(firstExample) {
   return {tokens:front.concat('，',back), answer, valid, russian:day.first + ' ' + indication + ' ' + description + '.'};
 }
 
-function startOrder() {
-  const examples = [makeOrder(1),makeOrder(2)];
-  const tasks = new Map(examples.map(task => [task.answer,task]));
-  while(tasks.size < 6) {
-    const task = makeOrder();
-    tasks.set(task.answer,task);
+function startOrderRound() {
+  const mode = state.mode;
+  const history = (progress.orderRounds ??= {})[mode] ??= {round:0, attempts:{}};
+  const round = ++history.round;
+  const attempts = history.attempts;
+  const deck = ORDER_PRACTICE[mode];
+  const catalog = new Map(deck?.map(task => [task.answer, task]));
+  const review = Object.entries(attempts)
+    .filter(([, attempt]) => attempt.needsReview)
+    .sort(([, a], [, b]) => a.round - b.round)
+    .map(([answer, attempt]) => deck ? catalog.get(answer) : attempt.task)
+    .filter(Boolean)
+    .slice(0, ORDER_REVIEW_LIMIT);
+  const selected = new Map(review.map(task => [task.answer, task]));
+
+  if (deck) {
+    const remaining = shuffled(deck).filter(task => !selected.has(task.answer));
+    remaining.sort((a, b) => (attempts[a.answer]?.round ?? 0) - (attempts[b.answer]?.round ?? 0));
+    for (const task of remaining.slice(0, ORDER_ROUND_SIZE - selected.size)) {
+      selected.set(task.answer, task);
+    }
+  } else {
+    for (const [answer, attempt] of Object.entries(attempts)) {
+      if (!attempt.needsReview && attempt.round < round - 2) delete attempts[answer];
+    }
+    if (round === 1) {
+      for (const task of [makeOrder(1), makeOrder(2)]) selected.set(task.answer, task);
+    }
+    while (selected.size < ORDER_ROUND_SIZE) {
+      const task = makeOrder();
+      if (!attempts[task.answer]) selected.set(task.answer, task);
+    }
   }
-  state = {mode:'order', tasks:Array.from(tasks.values()), number:0, solved:0};
+
+  const tasks = [...selected.values()];
+  state = {mode, history, number:0, solved:0, tasks:mode === 'order' && round === 1 ? tasks : shuffled(tasks)};
+  saveProgress();
   nextOrder();
 }
 
-function startOrderPractice() {
-  state = {mode:state.mode, tasks:shuffled(ORDER_PRACTICE[state.mode]), number:0, solved:0};
-  nextOrder();
+function recordOrderAttempt(needsReview) {
+  const {history, mode, task} = state;
+  const attempt = {round:history.round, needsReview};
+  if (mode === 'order' && needsReview) attempt.task = task;
+  history.attempts[task.answer] = attempt;
+  saveProgress();
 }
 
 function nextOrder() {
@@ -537,7 +573,8 @@ function renderOrder() {
       ? '' : '<div class="tiles" aria-label="Слова для выбора">' + source + '</div>') +
     (state.result ? '<div class="feedback' + (state.result === 'check' ? ' review' : '') + '" role="status"><p>' +
       esc(feedback[state.result]) + '</p>' + (done ? '<p>' + hz(state.orderAnswer,'order-answer') + '</p>' + alternatives : '') + '</div>' : '') +
-    '<div class="actions">' + (done ? button('Дальше','order-next','primary') + button('Послушать','order-audio')
+    '<div class="actions">' + (done ? (state.result === 'shown'
+      ? button('Собрать ещё раз','order-clear','primary') : button('Дальше','order-next','primary')) + button('Послушать','order-audio')
     : button('Проверить','order-check','primary','',state.chosen.length !== state.tiles.length) +
       button('Очистить','order-clear','','',state.chosen.length === 0) + button('Показать вариант','order-answer')) + '</div>' + explanation + '</div>';
   screen(MODES.find(mode => mode.id === state.mode).name, state.number + ' из ' + state.tasks.length, body);
@@ -558,12 +595,12 @@ function checkOrder(reveal) {
     const assembled = chosen.join('');
     answer = state.task.answers.find(option => orderKey(option) === assembled);
   }
-  const needsHelp = !answer && !reveal && Boolean(state.task.steps);
-  const firstError = needsHelp && !state.orderNeedsHelp;
-  if (needsHelp) state.orderNeedsHelp = true;
+  const firstError = !answer && !reveal && !state.orderNeedsHelp && Boolean(state.task.steps);
+  if (!answer) state.orderNeedsHelp = true;
   state.orderAnswer = answer || state.task.answer;
   state.result = answer ? 'correct' : reveal ? 'shown' : 'check';
   if (answer) state.solved++;
+  recordOrderAttempt(state.orderNeedsHelp);
   renderOrder();
   if (firstError) document.getElementById('order-explanation-title')?.focus();
   if (answer || reveal) say(state.orderAnswer);
@@ -927,7 +964,7 @@ function answerListening(index) {
 }
 
 const BEGIN = {
-  trios:startTrios, tones:startTones, order:startOrder, 'order-2':startOrderPractice, 'order-3':startOrderPractice,
+  trios:startTrios, tones:startTones, order:startOrderRound, 'order-2':startOrderRound, 'order-3':startOrderRound,
   reading:startReading, listening:startListening,
 };
 
